@@ -132,6 +132,15 @@ vulnhawk scan ./src -o sarif -f results.sarif       # SARIF (GitHub Code Scannin
 vulnhawk scan ./src -o markdown -f report.md        # Markdown report
 ```
 
+Use `--summary-only` for a report that includes only file, chunk, error and finding counts by severity.
+The terminal version uses plain text. JSON and Markdown support the same option.
+Paths, source, backend details and error messages stay out of the report.
+This only changes reporting. Backend data handling and exit codes stay the same.
+
+```bash
+vulnhawk scan ./src --summary-only -o markdown -f summary.md
+```
+
 ### Severity filter
 
 ```bash

@@ -98,9 +98,13 @@ def main():
     help="Output format",
 )
 @click.option("--output-file", "-f", type=click.Path(), default=None, help="Write output to file")
-@click.option("--sarif-input", type=click.Path(exists=True), default=None, help="SARIF file from other tools (Semgrep, CodeQL) to enrich analysis")
+@click.option(
+    "--sarif-input", type=click.Path(exists=True), default=None,
+    help="SARIF file from other tools (Semgrep, CodeQL) to enrich analysis",
+)
+@click.option("--summary-only", is_flag=True, help="Report counts only in terminal, JSON or Markdown.")
 @click.option("--no-progress", is_flag=True, help="Disable progress bar")
-def scan(target, backend, model, mode, severity, output, output_file, sarif_input, no_progress):
+def scan(target, backend, model, mode, severity, output, output_file, sarif_input, no_progress, summary_only):
     """Scan a codebase or file for security vulnerabilities.
 
     TARGET can be a file or directory path.
@@ -117,8 +121,12 @@ def scan(target, backend, model, mode, severity, output, output_file, sarif_inpu
 
         vulnhawk scan . --sarif-input semgrep-results.sarif
     """
+    if summary_only and output == "sarif":
+        raise click.UsageError("--summary-only requires terminal, JSON or Markdown output.")
+
     from vulnhawk.scanner.engine import scan as run_scan
 
+    show_status = output == "terminal" and not summary_only
     target_path = Path(target).resolve()
     llm = _get_llm(backend, model)
     scan_mode = ScanMode(mode)
@@ -127,14 +135,16 @@ def scan(target, backend, model, mode, severity, output, output_file, sarif_inpu
     # Parse SARIF input from other tools if provided
     sarif_context = ""
     if sarif_input:
-        from vulnhawk.utils.sarif_input import format_sarif_context, parse_sarif_input as parse_sarif
+        from vulnhawk.utils.sarif_input import format_sarif_context
+        from vulnhawk.utils.sarif_input import parse_sarif_input as parse_sarif
+
         prior_findings = parse_sarif(sarif_input)
         sarif_context = format_sarif_context(prior_findings)
-        if output == "terminal":
+        if show_status:
             console.print(f"[dim]Loaded {len(prior_findings)} prior findings from {sarif_input}[/dim]")
 
     # Banner
-    if output == "terminal":
+    if show_status:
         console.print(f"\n[bold blue]VulnHawk v{__version__}[/bold blue]")
         console.print("[dim]AI-powered code security scanner[/dim]")
         console.print(f"[dim]Backend: {backend} | Mode: {mode} | Min severity: {severity}[/dim]\n")
@@ -145,37 +155,41 @@ def scan(target, backend, model, mode, severity, output, output_file, sarif_inpu
             llm=llm,
             mode=scan_mode,
             min_severity=min_severity,
-            show_progress=output == "terminal" and not no_progress,
+            show_progress=show_status and not no_progress,
             sarif_context=sarif_context,
         )
     )
 
     # Render output
-    if output == "terminal":
+    if summary_only:
+        from vulnhawk.reporters.summary import render
+
+        rendered = render(result, output)
+    elif output == "terminal":
         from vulnhawk.reporters.terminal import render
+
         render(result, console)
+        rendered = None
     elif output == "json":
         from vulnhawk.reporters.json_reporter import render
+
         rendered = render(result)
-        if output_file:
-            Path(output_file).write_text(rendered)
-            console.print(f"[green]Results written to {output_file}[/green]")
-        else:
-            click.echo(rendered)
     elif output == "sarif":
         from vulnhawk.reporters.sarif import render
+
         rendered = render(result)
-        if output_file:
-            Path(output_file).write_text(rendered)
-            console.print(f"[green]SARIF results written to {output_file}[/green]")
-        else:
-            click.echo(rendered)
-    elif output == "markdown":
+    else:
         from vulnhawk.reporters.markdown import render
+
         rendered = render(result)
+
+    if rendered is not None:
         if output_file:
-            Path(output_file).write_text(rendered)
-            console.print(f"[green]Report written to {output_file}[/green]")
+            try:
+                Path(output_file).write_text(rendered, encoding="utf-8")
+            except OSError as exc:
+                raise click.ClickException(f"Cannot write report: {exc.strerror}") from exc
+            click.echo("Summary saved." if summary_only else f"Results written to {output_file}")
         else:
             click.echo(rendered)
 
